@@ -1,7 +1,9 @@
 /**
- * Go to Declaration on a package segment of a Java `package` or `import` line: the language
- * server has no declaration there, and IntelliJ IDEA selects the package in the Project view,
- * among the project's sources or under External Libraries.
+ * Go to Declaration on a package segment of a Java `package` / `import` line or a module
+ * descriptor's `exports` / `opens` directive: the language server has no declaration there,
+ * and IntelliJ IDEA selects the package in the Project view, among the project's sources or
+ * under External Libraries. In `exports p to m`, only `p` is a package — `m` is a module name,
+ * which the Java server resolves itself.
  */
 import type { EditorView } from "@codemirror/view";
 import { packageLibraryRoots } from "@/editor/api";
@@ -16,17 +18,19 @@ export interface PackageSegment {
   within: string;
 }
 
-/** The package segment at `col` of a `package` / `import` line; null on a type. */
+/** The package segment at `col` of a `package` / `import` line or an `exports` / `opens` directive; null on a type. */
 export function packageSegmentAt(line: string, col: number): PackageSegment | null {
   const m = /^\s*(package|import)(\s+static)?\s+([\w.]+)/.exec(line);
-  if (!m) return null;
-  const name = m[3]!;
+  const directive = /^\s*(exports|opens)\s+([\w.]+)/.exec(line);
+  const name = m?.[3] ?? directive?.[2];
+  if (!name) return null;
   const all = name.split(".");
   // An import's last segment, and everything from a capitalised one on, name a type or its
   // member: the server's to answer. `a.b.*` and an unfinished `a.b.` end with an empty segment.
-  const type = all.findIndex((part) => !part || /^[A-Z]/.test(part));
-  const parts = all.slice(0, type >= 0 ? type : m[1] === "import" ? -1 : undefined);
-  let at = m[0].length - name.length;
+  // A module directive's whole name is a package (before `to`), so no type cut applies.
+  const type = m ? all.findIndex((part) => !part || /^[A-Z]/.test(part)) : -1;
+  const parts = all.slice(0, type >= 0 ? type : m?.[1] === "import" ? -1 : undefined);
+  let at = (m?.[0] ?? directive![0]).length - name.length;
   for (let i = 0; i < parts.length; i++) {
     const end = at + parts[i]!.length;
     if (col >= at && col <= end) return { name: parts.slice(0, i + 1).join("."), within: parts.join(".") };

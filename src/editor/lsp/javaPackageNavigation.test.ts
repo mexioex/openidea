@@ -66,6 +66,23 @@ describe("Java package segments", () => {
     expect(packageRoots("/p/src/A.java", "class A {}")).toEqual(["/p/src"]);
     expect(packageRoots("/p/elsewhere/A.java", text)).toEqual([]);
   });
+
+  it("names packages of a module's exports / opens directives, not the to-module list", () => {
+    const exp = "    exports com.acme.api to m.core;";
+    expect(at(exp, exp.indexOf("com.acme.api") + 1)).toBe("com");
+    expect(at(exp, exp.indexOf("api") + 1)).toBe("com.acme.api");
+    expect(at(exp, exp.indexOf("acme") + 1)).toBe("com.acme");
+    expect(at(exp, exp.indexOf("m.core") + 1)).toBeNull();
+    const opens = "    opens com.acme.core to java.base;";
+    expect(at(opens, opens.indexOf("core") + 1)).toBe("com.acme.core");
+    expect(at(opens, opens.indexOf("java.base") + 1)).toBeNull();
+    expect(at("    requires java.base;", 14)).toBeNull();
+  });
+
+  it("keeps capitalised package segments of a module directive", () => {
+    const line = "    exports com.Acme.Api to m.core;";
+    expect(at(line, line.indexOf("Api") + 1)).toBe("com.Acme.Api");
+  });
 });
 
 describe("Go to Declaration on a Java package", () => {
@@ -197,5 +214,45 @@ describe("Go to Declaration on a Java package", () => {
     await gotoTargets(view, "definition", offsetOf("import java", "util"));
     expect(fsFindPackageDir.mock.calls.flatMap(([roots]) => roots)).not.toContain("/cache");
     expect(select).toHaveBeenCalledExactlyOnceWith(`${JDK}/java.base/java/util`);
+  });
+
+  it("selects the package of a module descriptor's exports / opens, not its to-module", async () => {
+    indexDefinitions.mockResolvedValue([]);
+    view.destroy();
+    const moduleInfo = [
+      "module com.acme.app {",
+      "    requires java.base;",
+      "    exports com.acme.core to java.logging;",
+      "    opens com.google.common.collect;",
+      "}",
+    ].join("\n");
+    view = new EditorView({
+      state: EditorState.create({
+        doc: moduleInfo,
+        extensions: [
+          lspDoc.of({
+            doc: 2,
+            path: "/p/app/src/main/java/module-info.java",
+            language: "java",
+            uiMode: "Java",
+            readOnly: false,
+          }),
+          navigationExtension(),
+        ],
+      }),
+      parent: document.body,
+    });
+    const moduleOffset = (segment: string) => moduleInfo.indexOf(segment) + 1;
+
+    await gotoTargets(view, "definition", moduleOffset("core"));
+    expect(select).toHaveBeenCalledExactlyOnceWith("/p/core/src/main/java/com/acme/core");
+
+    select.mockClear();
+    await gotoTargets(view, "definition", moduleOffset("collect"));
+    expect(select).toHaveBeenCalledExactlyOnceWith(`${GUAVA}/com/google/common/collect`);
+
+    select.mockClear();
+    await gotoTargets(view, "definition", moduleOffset("java.logging"));
+    expect(select).not.toHaveBeenCalled();
   });
 });
