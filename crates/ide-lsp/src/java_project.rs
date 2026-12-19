@@ -277,7 +277,14 @@ impl LspManager {
         internal_name: impl Future<Output = IdeResult<String>>,
     ) -> IdeResult<String> {
         let jdtls_route = self.jdtls_class_route(path, archive.is_some());
-        if self.java_served_by_jdtls(jdtls_route) {
+        // A module descriptor has no class in JDT's model: jdtls serves it as a `jdt://`
+        // document with no module-name navigation. java-analyzer resolves `module` /
+        // `requires` / `exports` through its module graph and materializes the target
+        // module-info.java. Prefer the analyzer for module-info.class: skip the jdtls
+        // fast path and let the loop below run, which still falls back to jdtls when no
+        // capable analyzer is configured.
+        let module_info = is_module_info_class(path, archive.as_ref());
+        if self.java_served_by_jdtls(jdtls_route) && !module_info {
             let result = self.jdtls_class_file(path, archive.clone()).await;
             // Starting jdtls can expose a configured fallback.
             if result.is_ok() || self.java_served_by_jdtls(jdtls_route) {
@@ -719,6 +726,17 @@ fn binary(server: &Server) -> PathBuf {
     server.resolved_binary.read().clone().unwrap_or_else(|| server.effective_config().command.into())
 }
 
+/// Whether a class-file document is the JPMS module descriptor `module-info.class`,
+/// from an archive entry or a disk class. Its name has no package folders, so the
+/// internal name would be `module-info` with no `/`.
+fn is_module_info_class(path: &Path, archive: Option<&(PathBuf, String)>) -> bool {
+    let name = match archive {
+        Some((_, entry)) => entry.as_str(),
+        None => path.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+    };
+    name.rsplit(['/', '\\']).next().is_some_and(|base| base.eq_ignore_ascii_case("module-info.class"))
+}
+
 /// The editor path for a materialized `java-analyzer/classFile` document. IPC paths are
 /// `/`-separated on every OS, matching session restore and the UI's path comparisons.
 fn resolved_class_file_path(uri: &str) -> IdeResult<String> {
@@ -752,6 +770,27 @@ mod tests {
         let uri = crate::uri::path_to_uri_string(&path);
         assert_eq!(resolved_class_file_path(&uri).unwrap(), to_ipc(&path));
         assert!(resolved_class_file_path("jdt://contents/x/module-info.class").is_err());
+    }
+
+    #[test]
+    fn recognizes_module_info_class_from_archive_and_disk() {
+        let disk = Path::new("/out/module-info.class");
+        assert!(is_module_info_class(disk, None));
+        assert!(is_module_info_class(Path::new("C:\\out\\MODULE-INFO.CLASS"), None));
+        let other = Path::new("/out/p/Outer.class");
+        assert!(!is_module_info_class(other, None));
+        assert!(is_module_info_class(
+            Path::new("/lib.jar!/module-info.class"),
+            Some(&(PathBuf::from("/lib.jar"), "module-info.class".into())),
+        ));
+        assert!(is_module_info_class(
+            Path::new("/lib.jar!/META-INF/versions/17/module-info.class"),
+            Some(&(PathBuf::from("/lib.jar"), "META-INF/versions/17/module-info.class".into())),
+        ));
+        assert!(!is_module_info_class(
+            Path::new("/lib.jar!/p/Outer.class"),
+            Some(&(PathBuf::from("/lib.jar"), "p/Outer.class".into())),
+        ));
     }
 
     #[cfg(windows)]

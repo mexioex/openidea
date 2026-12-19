@@ -6819,6 +6819,53 @@ async fn class_file_opening_routes_archive_and_output_classes() {
     assert!(h.launcher.state("java-analyzer").requested("java-analyzer/classFile").is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn class_file_opening_routes_module_info_to_java_analyzer_even_under_jdtls() {
+    const METHOD: &str = "java-analyzer/classFile";
+    let mut caps = incremental_caps();
+    caps["workspaceSymbolProvider"] = json!(true);
+    let h =
+        harness_for("java", "java", &[("jdtls", caps), ("java-analyzer", json!({"experimental":{METHOD:true}}))], &[]);
+    h.open("App.java", "class App {}\n");
+    h.wait_status("jdtls", ServerStatus::Ready).await;
+    let jdtls = h.launcher.state("jdtls");
+    let analyzer = h.launcher.state("java-analyzer");
+    let materialized = h.root.join("cache/module-info.java");
+    analyzer.respond(METHOD, json!({"uri":uri_of(&materialized)}));
+
+    let archive = PathBuf::from("/m2/mod.jar");
+    let entry = "module-info.class".to_owned();
+    let path = PathBuf::from(format!("{}!/{entry}", archive.display()));
+    let opened = h
+        .mgr
+        .java_class_file(&path, Some((archive.clone(), entry.clone())), async {
+            panic!("archive entries do not need the internal class name")
+        })
+        .await
+        .unwrap();
+    assert_eq!(Path::new(&opened), materialized);
+    // The module descriptor went to java-analyzer, not to jdtls' workspace/symbol.
+    assert_eq!(analyzer.requested(METHOD), [json!({"archive":uri_of(&archive), "entry":entry})]);
+    assert!(jdtls.requested("workspace/symbol").is_empty());
+    assert!(jdtls.requested("java/classFileContents").is_empty());
+
+    // A regular class still goes to jdtls through its Java model.
+    let regular_jar = PathBuf::from("/m2/lib.jar");
+    let regular_jdt = "jdt://contents/lib.jar/p/Outer.java?=demo/%5C/m2%5C/lib.jar%3Cp%28Outer.class";
+    jdtls.respond("workspace/symbol", json!([
+        {"name":"Outer", "kind":5, "location":{"uri":regular_jdt, "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}}
+    ]));
+    let regular = h
+        .mgr
+        .java_class_file(Path::new("/m2/lib.jar!/p/Outer.class"), Some((regular_jar, "p/Outer.class".into())), async {
+            panic!("archive entries do not need the internal class name")
+        })
+        .await
+        .unwrap();
+    assert_eq!(regular, regular_jdt);
+    assert_eq!(analyzer.requested(METHOD).len(), 1, "only module-info used the analyzer");
+}
+
 /// Writes the archive `path` with `entries`.
 fn write_zip(path: &Path, entries: &[(&str, &str)]) {
     use std::io::Write;
