@@ -31,8 +31,10 @@ export interface TreeOptions {
   showHidden: boolean;
   /** Show entries matched by .gitignore / exclude settings (dimmed). */
   showExcluded: boolean;
-  /** Merge single-child folder chains (`com/acme/orders` → `com.acme.orders`). */
+  /** Merge single-child folder chains (`com/acme/orders` → `com.acme.orders`) in the project tree. */
   compact: boolean;
+  /** Merge package chains in library roots (External Libraries). Independent of `compact`. */
+  compactLibraryPackages: boolean;
   /** Folders explicitly shown as separate rows for the current project session. */
   individualFolders?: ReadonlySet<string>;
   /** Configured resource roots remain separate rows when compacting folders. */
@@ -50,6 +52,7 @@ export const DEFAULT_TREE_OPTIONS: TreeOptions = {
   showHidden: false,
   showExcluded: true,
   compact: true,
+  compactLibraryPackages: false,
   foldersFirst: true,
   sortBy: "name",
 };
@@ -544,6 +547,8 @@ export function withExtraRoots(
     byKey: new Map(model.byKey),
     keyOfPath: new Map(model.keyOfPath),
   };
+  // Stable within this build so the `fileChildren` cache (keyed by options) still hits.
+  const libraryOpts: TreeOptions = { ...opts, compact: opts.compactLibraryPackages };
   // `beforeProject` folder roots sit above the project folder and win `keyOfPath` over it,
   // with deeper (innermost) project folders winning over shallower ones.
   const preferredDepth = new Map<string, number>();
@@ -608,7 +613,16 @@ export function withExtraRoots(
       if (ns === null && model.roots.some((r) => !r.group && isSameOrInside(path, r.path))) return null;
       const listsRootName =
         extra.excludeNames?.length || extra.includeNames ? (name: string) => entryListsName(extra, name) : undefined;
-      const sub = buildModel({ path, name: extra.label }, listings, opts, ro ? null : placeholder, listsRootName);
+      // Library roots have their own compact setting: packages stay as separate folder rows
+      // by default so navigation to a package lands on a visible, unmerged row. Only the
+      // read-only library subtrees use it; the project tree keeps the global `compact`.
+      const sub = buildModel(
+        { path, name: extra.label },
+        listings,
+        ro ? libraryOpts : opts,
+        ro ? null : placeholder,
+        listsRootName,
+      );
       const subRoot = sub.roots[0]!;
       const rootNode: ProjectNode = {
         ...subRoot,

@@ -42,6 +42,44 @@ const entry = (path: string, kind: "file" | "dir" = "file"): FileEntry => ({
 });
 
 describe("withExtraRoots", () => {
+  it("keeps library package chains as separate rows by default, compacting only with the option", () => {
+    const listings = new Map([
+      ["/p", [entry("/p/App.java")]],
+      ["/lib", [entry("/lib/com", "dir")]],
+      ["/lib/com", [entry("/lib/com/acme", "dir")]],
+      ["/lib/com/acme", [entry("/lib/com/acme/api", "dir")]],
+      ["/lib/com/acme/api", [entry("/lib/com/acme/api/Api.class")]],
+    ]);
+    const base = buildModel({ path: "/p", name: "proj" }, listings, DEFAULT_TREE_OPTIONS);
+    const lib = [
+      {
+        id: "externalLibraries",
+        label: "External Libraries",
+        icon: "library",
+        readOnly: true,
+        children: [{ label: "lib.jar", icon: "file-archive", path: "/lib" }],
+      },
+    ];
+    const libRoot = (m: Awaited<ReturnType<typeof withExtraRoots>>) => {
+      const group = m.children.get(m.roots[1]!.key)![0]!;
+      return m.children.get(group.key)!;
+    };
+
+    // Default: the library's single-child chain stays as folders; the project tree still compacts.
+    const expanded = withExtraRoots(base, lib, listings, DEFAULT_TREE_OPTIONS);
+    expect(libRoot(expanded).map((n) => n.label)).toEqual(["com"]);
+    expect(libRoot(expanded)[0]!.path).toBe("/lib/com");
+
+    // Flip only the library option: the library chain merges into one row, project behavior unchanged.
+    const compacted = withExtraRoots(base, lib, listings, {
+      ...DEFAULT_TREE_OPTIONS,
+      compactLibraryPackages: true,
+    });
+    expect(libRoot(compacted)).toHaveLength(1);
+    expect(libRoot(compacted)[0]!.path).toBe("/lib/com/acme/api");
+    expect(libRoot(compacted)[0]!.chain).toHaveLength(3);
+  });
+
   it("appends contributed roots after the project root with their own children", () => {
     const listings = new Map([
       ["/p", [entry("/p/a.txt")]],

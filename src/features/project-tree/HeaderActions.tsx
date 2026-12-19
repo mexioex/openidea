@@ -114,6 +114,7 @@ const APPEARANCE_OPTIONS: Array<[ToggleOption, string]> = [
   ["horizontalScroll", "Horizontal Scrolling"],
   ["treeStickyScroll", "Sticky Folders"],
   ["compact", "Compact Middle Packages"],
+  ["compactLibraryPackages", "Compact Library Packages"],
 ];
 
 const FOLDERS_FIRST: [ToggleOption, string] = ["foldersFirst", "Sort Folders First"];
